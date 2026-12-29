@@ -14,11 +14,11 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            artifact_name: case-util-windows.exe
-            binary_name: case-util.exe
+            artifact_name: text-util-windows.exe
+            binary_name: text_util.exe
           - os: macos-latest
-            artifact_name: case-util-macos
-            binary_name: case-util
+            artifact_name: text-util-macos
+            binary_name: text_util.bin
 
     runs-on: ${{ matrix.os }}
 
@@ -30,12 +30,13 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: "pip"
 
-      - name: Install PyInstaller
-        run: pip install pyinstaller
+      - name: Install Nuitka
+        run: pip install nuitka ordered-set zstandard
 
-      - name: Build executable
-        run: pyinstaller --onefile --name case-util case-util.py
+      - name: Build native executable
+        run: python -m nuitka --onefile --assume-yes-for-downloads --output-dir=dist text_util.py
 
       - name: Rename artifact
         shell: bash

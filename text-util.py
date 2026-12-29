@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-case_util.py - A zero-dependency cross-platform CLI utility for text case conversion
-and batch file renaming.
+text_util.py - A zero-dependency cross-platform CLI utility for text transformation,
+analysis, counting, find-and-replace, and batch file renaming.
 
-Copyright (c) 2026 [Your Name]
+Copyright (c) 2026 Evioghene Omuabor
 """
 
 import argparse
@@ -15,7 +15,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"
 
 # ---------------------------------------------------------------------------
 # Cross-Platform Clipboard Helpers (Standard Library Only)
@@ -67,7 +67,41 @@ def paste_from_clipboard() -> str:
         sys.exit(1)
 
 # ---------------------------------------------------------------------------
-# Text Splitting & Case Conversion Functions
+# Text Analysis & Counting Functions
+# ---------------------------------------------------------------------------
+
+def get_text_stats(text: str) -> str:
+    """Returns a formatted summary of character, space, special character, and word counts."""
+    total_chars = len(text)
+    spaces = sum(1 for c in text if c.isspace())
+    chars_no_spaces = total_chars - spaces
+    letters = sum(1 for c in text if c.isalpha())
+    digits = sum(1 for c in text if c.isdigit())
+    # Special characters: anything that is not alphanumeric and not whitespace
+    special_chars = sum(1 for c in text if not c.isalnum() and not c.isspace())
+    words = len(text.split())
+    lines = len(text.splitlines()) if text else 0
+
+    return (
+        f"Total characters      : {total_chars}\n"
+        f"Characters (no spaces): {chars_no_spaces}\n"
+        f"Letters               : {letters}\n"
+        f"Digits                : {digits}\n"
+        f"Spaces / Whitespace   : {spaces}\n"
+        f"Special characters    : {special_chars}\n"
+        f"Words                 : {words}\n"
+        f"Lines                 : {lines}"
+    )
+
+def count_occurrences(text: str, target: str, ignore_case: bool = False, whole_word: bool = False) -> int:
+    """Counts occurrences of a substring, character, or whole word in text."""
+    flags = re.IGNORECASE if ignore_case else 0
+    escaped = re.escape(target)
+    pattern = rf"\b{escaped}\b" if whole_word else escaped
+    return len(re.findall(pattern, text, flags=flags))
+
+# ---------------------------------------------------------------------------
+# Text Splitting, Find/Replace & Case Conversion Functions
 # ---------------------------------------------------------------------------
 
 def split_words(text: str) -> list[str]:
@@ -101,11 +135,33 @@ def to_slug(text: str) -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9]+", "-", normalized).strip("-")
     return cleaned.lower()
 
+def apply_find_replace(text: str, find_str: str, replace_str: str, ignore_case: bool = False, use_regex: bool = False) -> str:
+    """Replaces occurrences of find_str with replace_str."""
+    flags = re.IGNORECASE if ignore_case else 0
+    pattern = find_str if use_regex else re.escape(find_str)
+    # Use a lambda so backslashes in replace_str aren't misinterpreted when use_regex=False
+    if use_regex:
+        return re.sub(pattern, replace_str, text, flags=flags)
+    return re.sub(pattern, lambda _: replace_str, text, flags=flags)
+
 def transform_text(text: str, args: argparse.Namespace) -> str:
-    """Applies requested cleanup modifiers and case conversion."""
+    """Applies find/replace, cleanup modifiers, and case conversion."""
+    # 1. Find & Replace (runs first so case conversion can format the result if combined)
+    if args.replace is not None:
+        find_str, replace_str = args.replace
+        text = apply_find_replace(
+            text,
+            find_str,
+            replace_str,
+            ignore_case=args.ignore_case,
+            use_regex=args.regex,
+        )
+
+    # 2. Trim whitespace
     if args.trim:
         text = " ".join(text.split())
 
+    # 3. Case conversion
     if args.upper:
         result = text.upper()
     elif args.lower:
@@ -129,6 +185,7 @@ def transform_text(text: str, args: argparse.Namespace) -> str:
     else:
         result = text
 
+    # 4. Reverse
     if args.reverse:
         result = result[::-1]
 
@@ -170,8 +227,8 @@ def handle_rename(paths: list[str], args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        prog="case-util",
-        description="Convert text cases from CLI arguments, clipboard, pipes, or rename files.",
+        prog="text-util",
+        description="Transform text cases, inspect character/word counts, find & replace, or rename files.",
     )
     parser.add_argument("-v", "--version", action="version", version=f"%(prog)s {__version__}")
 
@@ -188,6 +245,43 @@ def main() -> None:
     case_group.add_argument("--constant", action="store_true", help="Convert to CONSTANT_CASE")
     case_group.add_argument("--slug", action="store_true", help="Convert to url-safe-slug")
 
+    # Inspection & Counting Flags
+    inspect_group = parser.add_argument_group("inspection & counting")
+    inspect_group.add_argument(
+        "--stats",
+        action="store_true",
+        help="Show total characters, spaces, special characters, letters, digits, words, and lines",
+    )
+    inspect_group.add_argument(
+        "--count",
+        metavar="TARGET",
+        help="Count occurrences of a character, substring, or word",
+    )
+    inspect_group.add_argument(
+        "-w", "--word",
+        action="store_true",
+        help="Match whole words only when used with --count",
+    )
+
+    # Find & Replace Flags
+    replace_group = parser.add_argument_group("find & replace")
+    replace_group.add_argument(
+        "--replace",
+        nargs=2,
+        metavar=("FIND", "REPLACE"),
+        help="Replace all occurrences of FIND with REPLACE",
+    )
+    replace_group.add_argument(
+        "-i", "--ignore-case",
+        action="store_true",
+        help="Make --count and --replace case-insensitive",
+    )
+    replace_group.add_argument(
+        "--regex",
+        action="store_true",
+        help="Treat FIND in --replace as a regular expression",
+    )
+
     # Modifiers
     parser.add_argument("--trim", action="store_true", help="Collapse extra spaces/newlines")
     parser.add_argument("--reverse", action="store_true", help="Reverse the resulting string")
@@ -200,7 +294,7 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    # Mode 1: File Renaming
+    # Mode 1: File Renaming (works with --replace + case flags too!)
     if args.rename:
         if not args.text:
             print("Error: Provide at least one file path to rename.", file=sys.stderr)
@@ -208,7 +302,7 @@ def main() -> None:
         handle_rename(args.text, args)
         return
 
-    # Mode 2: Text Transformation (Priority: --paste -> Stdin Pipe -> CLI Text)
+    # Resolve Input Text (Priority: --paste -> Stdin Pipe -> CLI Text)
     if args.paste:
         input_text = paste_from_clipboard()
     elif not sys.stdin.isatty():
@@ -219,6 +313,29 @@ def main() -> None:
         parser.print_help()
         sys.exit(1)
 
+    # Mode 2: Full Text Breakdown (--stats)
+    if args.stats:
+        output_text = get_text_stats(input_text)
+        if args.copy:
+            copy_to_clipboard(output_text)
+        print(output_text)
+        return
+
+    # Mode 3: Count Specific Character / Substring / Word (--count)
+    if args.count is not None:
+        matches = count_occurrences(
+            input_text,
+            args.count,
+            ignore_case=args.ignore_case,
+            whole_word=args.word,
+        )
+        output_text = str(matches)
+        if args.copy:
+            copy_to_clipboard(output_text)
+        print(output_text)
+        return
+
+    # Mode 4: Text Transformation (Find/Replace + Case Conversion)
     output_text = transform_text(input_text, args)
 
     if args.copy:
